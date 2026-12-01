@@ -205,6 +205,50 @@ def data_guard_paths(root: Path) -> list[Path]:
     return paths
 
 
+HEADING = re.compile(r"^ {0,3}(#{1,6}) +(.*)$")
+FENCE = re.compile(r"^ {0,3}(```|~~~)")
+KEY_HEADING = re.compile(r"^(?:[一二三四五六七八九十\d]+[、.．]\s*)?(?:要点|全部条目索引|条目索引|索引)\s*(?:[（(].*[)）])?\s*$")
+
+
+def head_and_outline(text: str, cap: int = 6000) -> tuple[str, str, list[str]]:
+    """Front block of a long answer (verdict + 要点 + 索引, sub-headings included) and an outline of the
+    remaining sections with line ranges for Read offset/limit. Lines are split on "\\n" only, matching
+    the file written with write_text; headings inside fenced code blocks are ignored."""
+    lines = text.split("\n")
+    heads: list[tuple[int, int, str]] = []
+    fence = False
+    for i, ln in enumerate(lines):
+        if FENCE.match(ln):
+            fence = not fence
+        elif not fence and (m := HEADING.match(ln)):
+            heads.append((i, len(m[1]), m[2].strip()))
+    key_level, cut = None, None
+    for i, lvl, title in heads:
+        if KEY_HEADING.match(title.strip("*` ")):
+            key_level = lvl if key_level is None else min(key_level, lvl)
+        elif key_level is not None and lvl <= key_level:
+            cut = i
+            break
+    if key_level is not None:
+        end = cut if cut is not None else len(lines)
+        head, note = "\n".join(lines[:end]).rstrip(), f"以上为 L1–L{end}"
+    else:
+        head = text[:2500]
+        head = head.rsplit("\n", 1)[0] if "\n" in head else head
+        end = head.count("\n") + 1
+        note = f"未找到“要点”标题，按字数截取 L1–L{end}"
+    if len(head) > cap:
+        head = head[:cap].rsplit("\n", 1)[0]
+        end = head.count("\n") + 1
+        note = f"开头部分过长，只显示 L1–L{end}"
+    body = [h for h in heads if h[0] >= end]
+    outline = []
+    for k, (i, lvl, title) in enumerate(body):
+        stop = body[k + 1][0] if k + 1 < len(body) else len(lines)
+        outline.append(f"L{i + 1}–L{stop}: {'#' * lvl} {title if len(title) <= 80 else title[:80] + '…'}")
+    return head, note, outline
+
+
 def make_run_dir(root: Path, mode: str, name: str, override: str | None) -> Path:
     stamp = dt.datetime.now().strftime("%m%d_%H%M%S")
     slug = re.sub(r"[^A-Za-z0-9_]+", "_", name or mode).strip("_")[:40] or mode
@@ -272,7 +316,9 @@ Claude 会核实你给出的每一条结论再采纳，所以事实、数字和�
 
 回答要求
 - 用中文写，Markdown；第一行用一句话给出总体结论。
-- 紧接着给"要点"清单：最多 8 条，按对结论或决策的影响排序，每条一行（标签或严重度 + 位置 + 一句话）。没有会改变结论的问题就写明"无会改变结论的问题"。然后再展开细节。
+- 紧接着用 `## 要点` 作标题给要点清单：最多 8 条，按对结论或决策的影响排序，每条一行（标签或严重度 + 位置 + 一句话），末尾注明详见哪一节（如"→ 二.3"）。没有会改变结论的问题就写明"无会改变结论的问题"。
+- 条目（问题、想法、建议）总数超过 8 条时，要点之后用 `## 全部条目索引` 作标题再给索引：每条一行（标签 + 一句话 + 所在小节）。
+- 然后用带编号的 Markdown 标题分节展开细节。Claude 会先读结论、要点和索引，再只读需要核实的小节，所以每节要能单独看懂。
 - 每条判断给出证据：文件路径:行号、具体数字及其出处、或可核实的 DOI/URL。区分"确定的问题""可能的问题""建议"。
 - 不要客套，不要复述任务；不确定的地方直接写明需要 Claude 或用户核实什么。
 - 篇幅按重要性分配：会改变结论的问题写完整（证据、原因、改法），次要问题一条一两行。
@@ -358,8 +404,9 @@ def main() -> int:
     ap.add_argument("--allow-data", action="store_true", help="lift the patient-data read guard (user consent required)")
     ap.add_argument("--deny", action="append", default=[], help="extra path agy must not read (repeatable)")
     ap.add_argument("--out", help="override run folder parent")
-    ap.add_argument("--max-print", type=int, default=9000,
-                    help="responses longer than this print only the opening + outline; read response.md for the rest")
+    ap.add_argument("--max-print", type=int, default=3000,
+                    help="responses longer than this print only verdict + 要点 + index + a line-numbered outline; "
+                         "Claude then reads only the sections it needs from response.md (keeps its context small)")
     a = ap.parse_args()
 
     agy = agy_bin()
@@ -536,12 +583,17 @@ def main() -> int:
         print(f"[agy-collab] error: {meta['error'][:800]}")
     print("----- agy response -----")
     if len(response) > a.max_print:
-        # long answer: print the verdict + an outline only, so Claude reads the full text once (from the file)
-        head = response[:2500].rsplit("\n", 1)[0]
-        outline = [ln for ln in response.splitlines() if re.match(r"^\s{0,3}#{1,4} |^\s*[-*]?\s*\*\*【", ln)]
+        # Long answer: print verdict + 要点 + index and a line-numbered outline only. Gemini's full answer stays in
+        # response.md; Claude reads just the sections it will act on, so its own context stays small.
+        head, note, outline = head_and_outline(response)
         print(head)
-        print(f"\n…[{len(response)} chars; outline below — Read {resp_file} for the full text]")
-        print("\n".join(outline[:60]))
+        print(f"\n…[{note}；全文 {len(response)} 字、{response.count(chr(10)) + 1} 行，在 {resp_file}。"
+              f"不要整篇读：按要点只读需要核实的小节（Read 加 offset/limit）]")
+        if outline:
+            print("其余小节（起止行号）：")
+            print("\n".join(outline[:60]))
+            if len(outline) > 60:
+                print(f"…另有 {len(outline) - 60} 个小节未列出")
     else:
         print(response)
     return 0 if meta["status"] == "SUCCESS" else 1
