@@ -48,7 +48,8 @@ FALLBACK_MODEL = "gemini-4-neon-xhigh"
 EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"]
 EFFORT_RE = re.compile(r"^(?P<family>.+?)-(?P<effort>low|medium|high|xhigh|max)$")
 MODES = ("ask", "idea", "review", "research", "work", "edit")
-DEFAULT_TIMEOUT = {"ask": "20m", "idea": "20m", "review": "30m", "research": "30m", "work": "60m", "edit": "60m"}
+# Generous: only a guard against a hung run, never a cap on thinking (the user lifted all compute limits, 2026-12-01).
+DEFAULT_TIMEOUT = {"ask": "60m", "idea": "60m", "review": "60m", "research": "60m", "work": "120m", "edit": "120m"}
 # Folders that hold patient-level data in the user's project layout (v1.2) and in older projects.
 LAYOUT_DATA_DIRS = ["02_data", "06_exchange"]
 GENERIC_DATA_NAMES = re.compile(
@@ -274,12 +275,12 @@ Claude 会核实你给出的每一条结论再采纳，所以事实、数字和�
 - 紧接着给"要点"清单：最多 8 条，按对结论或决策的影响排序，每条一行（标签或严重度 + 位置 + 一句话）。没有会改变结论的问题就写明"无会改变结论的问题"。然后再展开细节。
 - 每条判断给出证据：文件路径:行号、具体数字及其出处、或可核实的 DOI/URL。区分"确定的问题""可能的问题""建议"。
 - 不要客套，不要复述任务；不确定的地方直接写明需要 Claude 或用户核实什么。
-- 篇幅按重要性分配：会改变结论的问题写完整（证据、原因、改法），次要问题一条一两行；全文尽量控制在 8000 字以内。
+- 篇幅按重要性分配：会改变结论的问题写完整（证据、原因、改法），次要问题一条一两行。
 """
 
 MODE_RULES = {
     "ask": "只读。独立思考后给出你的判断、方案或假设；不能改文件、不能运行命令。如果有多种合理做法，列出取舍。",
-    "idea": ("只读发散：不能改文件、不能运行命令，可用 search_web 找先例和灵感。目标是**多而不同**：给 8–15 个想法，"
+    "idea": ("只读发散：不能改文件、不能运行命令，可用 search_web 找先例和灵感。目标是**多而不同**：给 8 个以上想法，"
              "覆盖不同角度（方法、数据与变量、研究设计、临床问题本身、结果呈现），其中至少 3 个是非常规、大胆或从别的领域借来的；"
              "不要只给教科书式的常规做法，也不必自己先筛掉看似难做的（Claude 会筛），但写明你看到的障碍。"
              "每个想法写：是什么（一句话）、为什么可能有效、需要什么数据或代价、最快怎么验证（最好是一两天内能做的小实验）、主要风险，"
@@ -486,7 +487,7 @@ def main() -> int:
         # the turn ended without a final message (e.g. interrupted by a denied tool): ask once for the answer
         follow = ("上一轮在给出最终回答之前就结束了（可能被一次权限拒绝打断）。工作成果都还在。请不要再运行命令或修改文件，"
                   "直接按原任务要求的格式给出完整的最终回答。")
-        r2, rc = run_once(follow, result["conversation_id"], "15m", "recover")
+        r2, rc = run_once(follow, result["conversation_id"], "30m", "recover")
         if (r2.get("response") or "").strip():
             result, recovered = r2, True
     elapsed = time.time() - t0
