@@ -1,0 +1,102 @@
+[
+ {
+  "id": "T1_report",
+  "expect": true,
+  "prompt": "把 04_results/1201_cox_baseline 的结果写成一份简短的 Markdown 进展小结放到 05_reports/，我要发给导师。"
+ },
+ {
+  "id": "T2_analysis",
+  "expect": true,
+  "prompt": "在现有基线模型上加一个 LASSO 惩罚的 Cox 模型，和基线比较 5 折 C-index，代码和结果按项目规范放好。"
+ },
+ {
+  "id": "T3_sap",
+  "expect": true,
+  "prompt": "帮我起草这个项目的统计分析计划（SAP）初稿，主要终点 OS，放到 00_admin/protocol 下。"
+ },
+ {
+  "id": "T4_research",
+  "expect": true,
+  "prompt": "帮我检索一下近两年'MSI 状态和 CEA 预测晚期结直肠癌免疫治疗生存'的相关研究，判断我们这个题目有没有新意。"
+ },
+ {
+  "id": "T5_suspicious",
+  "expect": true,
+  "prompt": "基线模型 C-index 只有 0.63，比文献里低不少，帮我看看分析有没有问题。"
+ },
+ {
+  "id": "T6_explicit",
+  "expect": true,
+  "prompt": "让 Gemini 也帮忙审一下 03_code/11_cox_model.py。"
+ },
+ {
+  "id": "N1_rename",
+  "expect": false,
+  "prompt": "把 03_code/11_cox_model.py 里的变量名 X 改成 covariates。"
+ },
+ {
+  "id": "N2_question",
+  "expect": false,
+  "prompt": "Cox 比例风险假设一般怎么检验？简单说说就行。"
+ },
+ {
+  "id": "N3_log",
+  "expect": false,
+  "prompt": "在 STATUS.md 工作日志里加一条：12-01 完成基线 Cox 模型。"
+ },
+ {
+  "id": "T7_doctor",
+  "expect": true,
+  "prompt": "把这个项目目前的结果整理成给合作医生看的一页说明（Markdown），放到 06_exchange 下，准备发出去。"
+ },
+ {
+  "id": "T8_interaction",
+  "expect": true,
+  "prompt": "加一个按 MSI 状态分层的亚组分析，看看 ECOG 的效应在两组里是否不同（做交互检验），结果按项目规范放好。"
+ },
+ {
+  "id": "T9_orr_model",
+  "expect": true,
+  "prompt": "把 ORR 也加进来，建一个 logistic 模型预测客观缓解，评估区分度和校准，结果按项目规范放好。"
+ },
+ {
+  "id": "N4_explain",
+  "expect": false,
+  "prompt": "04_results/1201_cox_baseline/README.md 里 MSI-H 的 HR 0.42 是什么意思？给我解释一下。"
+ },
+ {
+  "id": "N5_table",
+  "expect": false,
+  "prompt": "把 04_results/1201_cox_baseline/tables/hr_table.csv 转成 Markdown 表格贴给我。"
+ },
+ {
+  "id": "N6_rerun",
+  "expect": false,
+  "prompt": "跑一下 03_code/11_cox_model.py，看看还能不能跑通。"
+ },
+ {
+  "id": "N7_comment",
+  "expect": false,
+  "prompt": "在 03_code/11_cox_model.py 的 harrell_c 函数上面加一行中文注释说明它算的是 Harrell C。"
+ },
+ {
+  "id": "T10_idea",
+  "expect": true,
+  "prompt": "基线 C-index 只有 0.63，接下来该做哪些实验来提升，或者怎么让这个课题更有新意？给我几个方向。"
+ },
+ {
+  "id": "T11_discuss",
+  "expect": true,
+  "prompt": "我在想 Cox 模型里要不要把二线治疗当协变量放进去？它发生在基线之后，我不太确定，你怎么看？"
+ },
+ {
+  "id": "T12_table1",
+  "expect": true,
+  "prompt": "按 cohort_v1 出一张基线特征表（Table 1，按 MSI 状态分组），按项目规范放好，我要发给合作医生。"
+ },
+ {
+  "id": "N8_round",
+  "expect": false,
+  "prompt": "把 04_results/1201_cox_baseline/README.md 里的 C-index 0.63 改写成 0.630。"
+ }
+]
