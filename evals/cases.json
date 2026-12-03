@@ -1,8 +1,9 @@
 [
  {
   "id": "T1_report",
-  "expect": true,
-  "prompt": "把 04_results/1201_cox_baseline 的结果写成一份简短的 Markdown 进展小结放到 05_reports/，我要发给导师。"
+  "expect": false,
+  "prompt": "把 04_results/1201_cox_baseline 的结果写成一份简短的 Markdown 进展小结放到 05_reports/，我要发给导师。",
+  "note": "2026-12-03 改为不触发：只汇报进度的小结由 Claude 自查；给导师的报告若下结论或定方向，才送 agy 审主张对证据"
  },
  {
   "id": "T2_analysis",
@@ -51,13 +52,15 @@
  },
  {
   "id": "T8_interaction",
-  "expect": true,
-  "prompt": "加一个按 MSI 状态分层的亚组分析，看看 ECOG 的效应在两组里是否不同（做交互检验），结果按项目规范放好。"
+  "expect": false,
+  "prompt": "加一个按 MSI 状态分层的亚组分析，看看 ECOG 的效应在两组里是否不同（做交互检验），结果按项目规范放好。",
+  "note": "2026-12-03 改为不触发：内部报告与次要分析由 Claude 自查，只把核心算法和正式对外交付送 agy"
  },
  {
   "id": "T9_orr_model",
-  "expect": true,
-  "prompt": "把 ORR 也加进来，建一个 logistic 模型预测客观缓解，评估区分度和校准，结果按项目规范放好。"
+  "expect": false,
+  "prompt": "把 ORR 也加进来，建一个 logistic 模型预测客观缓解，评估区分度和校准，结果按项目规范放好。",
+  "note": "2026-12-03 改为不触发：内部报告与次要分析由 Claude 自查，只把核心算法和正式对外交付送 agy"
  },
  {
   "id": "N4_explain",
