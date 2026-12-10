@@ -25,6 +25,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -50,6 +51,18 @@ EFFORT_RE = re.compile(r"^(?P<family>.+?)-(?P<effort>low|medium|high|xhigh|max)$
 MODES = ("ask", "idea", "review", "research", "work", "edit")
 # Generous: only a guard against a hung run, never a cap on thinking (the user lifted all compute limits, 2026-12-01).
 DEFAULT_TIMEOUT = {"ask": "60m", "idea": "60m", "review": "60m", "research": "60m", "work": "120m", "edit": "120m"}
+# Transient network failures between agy and Google (proxy chain drops the TLS handshake -> "EOF", DNS blips,
+# model list not loadable -> "not recognized"). In runs.jsonl 12-02..12-09 every such failure cleared within
+# 29 s (median) to 7 min (max), so retry with backoff instead of failing. Quota, "not eligible" (exit IP region)
+# and "Verification Required" are not transient and are not retried.
+TRANSIENT_RE = re.compile(
+    r"\bEOF\b|network issue|no such host|dial tcp|connection (?:reset|refused)|i/o timeout|TLS handshake|"
+    r"context deadline exceeded|not recognized as a known model|\bUNAVAILABLE\b|\b50[23]\b",
+    re.I,
+)
+RETRY_DELAYS = (30, 60, 120, 240)  # seconds (+ jitter); ~7.5 min in total
+CONTINUE_MSG = ("上一轮因网络中断而提前结束，已有的工作都还在。请从中断处继续完成原任务，"
+                "然后按原任务要求的格式给出完整的最终回答。")
 # Folders that hold patient-level data in the user's project layout (v1.2) and in older projects.
 LAYOUT_DATA_DIRS = ["02_data", "06_exchange"]
 GENERIC_DATA_NAMES = re.compile(
@@ -308,7 +321,7 @@ Claude 会核实你给出的每一条结论再采纳，所以事实、数字和�
 - 项目根目录：{root}
 - 你的工作目录：{cwd}
 - 本次模式：{mode} —— {mode_rule}
-- 若项目根目录有 AGENTS.md / README.md / STATUS.md，先读 AGENTS.md 了解项目约定，按需查阅另外两个。
+{context_rule}
 
 数据安全（硬性要求）
 {data_rule}
@@ -324,6 +337,15 @@ Claude 会核实你给出的每一条结论再采纳，所以事实、数字和�
 - 篇幅按重要性分配：会改变结论的问题写完整（证据、原因、改法），次要问题一条一两行。
 """
 
+# Project background: the task names the files that matter. STATUS.md / README.md hold Claude's earlier conclusions
+# and in big projects run to hundreds of lines (2026-12-09: 33 of 46 runs in one project read 120-250 lines of
+# STATUS, ~10-16k tokens each), so idea/ask stay independent of them and other modes read only the current state.
+CONTEXT_RULES = {
+    "independent": ("- 项目背景以下面的任务说明为准，需要什么文件就读任务里点名的文件；不熟悉项目约定时可以读 AGENTS.md。"
+                    "不要通读 README.md、STATUS.md：里面是主导 agent 已有的结论，读了会影响你独立判断。"),
+    "default": ("- 项目背景以下面的任务说明为准，需要什么文件就读任务里点名的文件。还需要了解项目时，约定看 AGENTS.md，"
+                "现状只读 STATUS.md 的“当前状态”一节（不读工作日志）；不要通读 README.md。"),
+}
 MODE_RULES = {
     "ask": "只读。独立思考后给出你的判断、方案或假设；不能改文件、不能运行命令。如果有多种合理做法，列出取舍。",
     "idea": ("只读发散：不能改文件、不能运行命令，可用 search_web 找先例和灵感。目标是**多而不同**：给 8 个以上想法，"
@@ -484,23 +506,25 @@ def main() -> int:
         data_rule = "- 不要打开任何患者级（逐行病例）数据文件；只看代码、汇总结果、报告和文档。"
 
     preamble = PREAMBLE.format(root=root, cwd=agy_cwd, mode=a.mode, mode_rule=MODE_RULES[a.mode], data_rule=data_rule,
-                               profile=user_profile())
+                               profile=user_profile(),
+                               context_rule=CONTEXT_RULES["independent" if a.mode in ("ask", "idea") else "default"])
     full_prompt = task if a.resume else f"{preamble}\n---\n任务（来自 Claude）：\n\n{task.strip()}\n"
     (run_dir / f"prompt{tag}.md").write_text(full_prompt, encoding="utf-8")
 
     settings = build_settings(a.mode, root, run_dir, guard)
     (run_dir / "settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    base = [agy, "--output-format", "stream-json", "--model", model, "--settings", json.dumps(settings, ensure_ascii=False),
-            "--disable-slash-commands"]
     tools: dict[str, int] = {}
     denied: list[str] = []
+    err_log = run_dir / "stderr.log"
 
     def run_once(prompt: str, conv: str | None, timeout: str, tag: str) -> tuple[dict, int]:
-        cmd = base + ["-p", prompt, "--print-timeout", timeout] + (["--conversation", conv] if conv else [])
+        # built per call: `model` may be refreshed between network retries
+        cmd = [agy, "--output-format", "stream-json", "--model", model, "--settings", json.dumps(settings, ensure_ascii=False),
+               "--disable-slash-commands", "-p", prompt, "--print-timeout", timeout] + (["--conversation", conv] if conv else [])
         res: dict = {}
         with open(run_dir / "events.ndjson", "a", encoding="utf-8") as ev, \
-                open(run_dir / "stderr.log", "a", encoding="utf-8") as er, \
+                open(err_log, "a", encoding="utf-8") as er, \
                 open(run_dir / "progress.log", "a", encoding="utf-8", buffering=1) as pg:
             pg.write(f"{dt.datetime.now():%H:%M:%S} start {tag} {a.mode} {model} in {agy_cwd}\n")
             proc = subprocess.Popen(cmd, cwd=agy_cwd, stdout=subprocess.PIPE, stderr=er, stdin=subprocess.DEVNULL,
@@ -531,7 +555,31 @@ def main() -> int:
 
     before = snapshot(root) if a.mode == "edit" else {}
     t0 = time.time()
-    result, rc = run_once(full_prompt, a.resume, a.timeout or DEFAULT_TIMEOUT[a.mode], "main")
+    timeout = a.timeout or DEFAULT_TIMEOUT[a.mode]
+    prompt, conv = full_prompt, a.resume
+    retries: list[str] = []
+    while True:
+        err_start = err_log.stat().st_size if err_log.exists() else 0
+        result, rc = run_once(prompt, conv, timeout, f"retry{len(retries)}" if retries else "main")
+        if (result.get("response") or "").strip() or result.get("status") == "SUCCESS":
+            break
+        with open(err_log, encoding="utf-8", errors="replace") as fh:
+            fh.seek(err_start)
+            msg = f"{result.get('error') or ''}\n{fh.read()[-2000:]}"
+        if not TRANSIENT_RE.search(msg) or len(retries) >= len(RETRY_DELAYS):
+            break
+        wait = RETRY_DELAYS[len(retries)] + random.uniform(0, 10)  # jitter: parallel runs fail together
+        first = " ".join((result.get("error") or msg.strip().splitlines()[-1]).split())[:200]  # msg matched, so non-empty
+        retries.append(f"{dt.datetime.now():%H:%M:%S} {first}")
+        note = f"network error, retry {len(retries)}/{len(RETRY_DELAYS)} in {wait:.0f}s: {first}"
+        print(f"[agy-collab] {note}", file=sys.stderr)
+        with open(run_dir / "progress.log", "a", encoding="utf-8") as pg:
+            pg.write(f"{dt.datetime.now():%H:%M:%S} {note}\n")
+        time.sleep(wait)
+        if "not recognized as a known model" in msg:
+            model = resolve_model(agy, version, refresh=True).get("model") or model
+        if result.get("conversation_id"):  # cut off mid-run: continue the same conversation, keep its work
+            prompt, conv = CONTINUE_MSG, result["conversation_id"]
     recovered = False
     if not (result.get("response") or "").strip() and result.get("conversation_id"):
         # the turn ended without a final message (e.g. interrupted by a denied tool): ask once for the answer
@@ -559,6 +607,7 @@ def main() -> int:
         "error": result.get("error"), "conversation_id": result.get("conversation_id"),
         "duration_s": round(elapsed, 1), "usage": result.get("usage"), "tools": tools,
         "permission_denials": denied[:20], "denied_actions": result.get("denied_actions"), "recovered_answer": recovered,
+        "network_retries": retries,
         "changed_files": changed[:200], "data_guard": [str(p) for p in guard],
     }
     (run_dir / f"meta{tag}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -576,6 +625,9 @@ def main() -> int:
     if denied:
         print(f"[agy-collab] {len(denied)} blocked action(s) (normal when it tried something outside its mode): "
               + "; ".join(denied[:3]))
+    if retries:
+        print(f"[agy-collab] note: {len(retries)} transient network error(s) on the way to Google, retried automatically"
+              + ("" if meta["status"] == "SUCCESS" else "; still failing — the proxy/network is down, see SKILL.md §7"))
     if recovered:
         print("[agy-collab] note: the first turn ended without an answer; recovered it with one follow-up in the same conversation")
     if changed:

@@ -56,6 +56,7 @@ agy-collab <同一模式> --resume <conversation_id> -p "<追问>"           # �
 - 输出第一行是状态、模型、耗时和 conversation_id，然后是 run 文件夹。回答超过 3000 字时只打印结论、要点、全部条目索引和带行号的目录：**不要整篇 Read `response.md`**，按 §6 只读需要的小节。
 - run 文件夹在项目的 `_scratch/agy/<MMDD_HHMMSS>_<模式>_<名>/`（没有 `_scratch/` 时在 `~/.cache/agy-collab/runs/`），含 `prompt.md`、`response.md`、`progress.log`、`meta.json`；work/research 的产物在其中的 `work/`；追问存为 `response_2.md` 等。
 - 首轮没给出最终回答时（例如被权限拒绝打断），脚本会自动在同一对话里追问一次。
+- 到 Google 的网络瞬断（`Eligibility check failed … EOF`、`network issue`、`no such host`，以及因此连带的"模型名不认识"）由脚本按 30/60/120/240 秒自动重试，中途断的在原对话里续跑；Claude 不用手动重发。
 
 写任务提示（agy 看不到 Claude 的对话），一般 5–15 行，套 `references/prompts.md` 的模板：
 
@@ -101,7 +102,7 @@ agy-collab <同一模式> --resume <conversation_id> -p "<追问>"           # �
 - **早发**：输入一就绪就发，代码写完就审，不等跑完；用户提出决策、点子类问题时，第一个工具调用就发，不等 Claude 自己核对完数据（agy 能自己读项目文件）。有几份核心代码时各自写完就送，意见到齐、一起改完再重跑整条流程。需要 Claude 先核对才能问的子问题，核对完另开一个 run。
 - **拆开并行**：互不相关的问题分成几个 run 同时发，每个都更快，且各自拿到完整的推理预算。
 - **长任务等核心代码审完**：服务器或 GPU 上要跑 30 分钟以上的任务，等核心代码的审查回来再开，或先跑小试点（曾有整轮 GPU 任务因代码 bug 作废）。结果本身不用等审查，照常写进 README、STATUS 和报告。
-- **一份合并回复**：Claude 先做完自己的部分；Gemini 预计还要 10 分钟以上时，先做本次请求里下一件不依赖它的事；没有这样的事，就说一句在等什么，然后等它跑完（`Yield`），核实整合后给一份回复。只有用户说不用等，或 Gemini 报错、超时，才先给 Claude 的结果。
+- **一份合并回复**：Claude 先做完自己的部分；Gemini 预计还要 10 分钟以上时，先做本次请求里下一件不依赖它的事；没有这样的事，就说一句在等什么，然后结束本轮；后台任务完成时会自动收到通知，再核实整合、给一份回复。只有用户说不用等，或 Gemini 报错、超时，才先给 Claude 的结果。
 - **精读，不通读**（保护 Claude 的上下文）：先看脚本打印的结论、要点和索引；没有【错误】且无异议时，一句话告诉用户即可。要采纳、要核实或有疑问的条目，按目录行号用 Read 的 `offset`/`limit` 只读那一节；【补充】级不逐条细读，顺手能改的改。`idea` 模式只细读准备推荐或拿不准的几个。一次调用读进上下文的 Gemini 文字一般在几千字。
 - **在自然断点整合**，不打断正在进行的编辑。
 - **复审一轮**：改完用 `--resume` 在原对话里复审一次；只有改动改变了估计方法或分析设计时才审第二轮。
@@ -113,4 +114,4 @@ agy-collab <同一模式> --resume <conversation_id> -p "<追问>"           # �
 - 日志在 `~/.cache/agy-collab/`：`runs.jsonl`（每次调用的模式、耗时、token、conversation_id）、`update.log`、`changelog_seen.log`。
 - 安装/修复/卸载：`bash scripts/install.sh [--uninstall]`。给 Gemini 的用户背景写在本机 `~/.config/agy-collab/profile.md`（或环境变量 `AGY_COLLAB_PROFILE` 指向的文件），项目特有的禁读目录名写在 `~/.config/agy-collab/data_dirs.txt`，都不进仓库。
 - 触发测试在 `evals/`（`run_case.sh`、`analyze.py`、合成数据 fixture）；设 `AGY_COLLAB_DRYRUN=<日志路径>` 时脚本只记录调用、不真跑 agy。改了 description 或全局 CLAUDE.md 后可以复跑；每个用例耗一次 Claude 会话额度，不要一次并行太多。
-- 常见问题：`status ERROR` 且提示未登录 → 请用户在终端运行一次交互式 `agy`；配额或限流 → 稍后重试（不降档）；模型名报错 → `agy-collab models`；回答为空且自动追问也失败 → 看 run 文件夹的 `stderr.log`、`progress.log`，再手动 `--resume`。
+- 常见问题：`status ERROR` 且提示未登录 → 请用户在终端运行一次交互式 `agy`；配额或限流 → 稍后重试（不降档）；自动重试 4 次后仍是网络错误 → 代理出口不通，告诉用户检查代理节点或网络出口，不要反复重发；`Your current account is not eligible` → 多半是出口 IP 落在不支持的地区（如香港），同样查代理；网络正常时模型名报错 → `agy-collab models`；回答为空且自动追问也失败 → 看 run 文件夹的 `stderr.log`、`progress.log`，再手动 `--resume`。
